@@ -1,19 +1,15 @@
 """
-Bronze layer: load every raw source as-is into Parquet + a local DuckDB database.
+Bronze step 1: load the raw sources as-is into Parquet and DuckDB (schema "bronze").
 
-Run:   python bronze.py
+Run:   python pipeline/bronze/01_load_raw.py
 Needs: pip install pandas pyarrow pyreadstat openpyxl duckdb
 
-Rules of this layer
-- No cleaning, filtering or joining: rows and values are kept as they are.
-- Two metadata columns are added: _source_file and _loaded_at.
-- Mixed-type text columns are stored as strings (Parquet needs one type per column).
+- No cleaning, filtering or joining; adds _source_file and _loaded_at.
+- Mixed-type text columns are stored as strings.
+- Tables: HBO Monitor, curricula, CROHO, and the ESCO v1.2.1 skill-pillar files.
 
-Output
-- data/bronze/<table>.parquet
-- data/warehouse.duckdb, schema "bronze" (one table per Parquet file + a _manifest table)
-
-Keep the whole data/ folder out of git: it contains personal survey data.
+Output: data/bronze/<table>.parquet, data/warehouse.duckdb (bronze + _manifest)
+Keep data/ out of git: it contains personal survey data.
 """
 
 import json
@@ -25,20 +21,25 @@ import pandas as pd
 import pyreadstat
 
 # ---------------------------------------------------------------------------
-# Paths: change these to where your files are. Missing sources are skipped.
+# Paths & settings
 # ---------------------------------------------------------------------------
-# Paths are relative to the project folder (the parent of pipeline/),
-# so the script works no matter which folder you run it from.
-PROJECT = Path(__file__).resolve().parent.parent
+PROJECT = Path(__file__).resolve().parents[2]
 RAW = PROJECT / "data" / "raw"
 NICKEL_REPO = PROJECT.parent / "STEM_Curriculum_Diversification"   # Laurence's repo, next to the project
 
 HBO_SAV = RAW / "hbomonitor" / "Sis2025hbo tot desan.sav"
 CURRICULA_DIR = NICKEL_REPO / "JSON_files"
 CROHO_XLSX = NICKEL_REPO / "data" / "CrohoActueel14-10-2024.xlsx"
-ISCO_XLSX = NICKEL_REPO / "data" / "codelijstenisco08.xlsx"
-ESCO_DIR = RAW / "esco"              # one subfolder per version, e.g. esco/v1.1.0/*.csv
-BENCHMARK_DIR = RAW / "benchmarks"   # csv / json / jsonl / parquet files
+
+ESCO_VERSION = "v1.2.1"
+ESCO_DIR = RAW / "esco" / ESCO_VERSION
+ESCO_FILES = [
+    "skills_en.csv",
+    "skillsHierarchy_en.csv",
+    "broaderRelationsSkillPillar_en.csv",
+    "languageSkillsCollection_en.csv",
+    "skillGroups_en.csv",
+]
 
 BRONZE = PROJECT / "data" / "bronze"
 DB_PATH = PROJECT / "data" / "warehouse.duckdb"
@@ -68,7 +69,7 @@ def save(df, table, source_file):
     df.to_parquet(path, index=False)
     manifest.append({"table": table, "rows": len(df), "columns": df.shape[1] - 2,
                      "source_file": str(source_file), "loaded_at": LOADED_AT})
-    print(f"  {table:40s} {len(df):>8,} rows  {df.shape[1] - 2:>4} cols")
+    print(f"  {table:48s} {len(df):>8,} rows  {df.shape[1] - 2:>4} cols")
 
 
 def skip(name, path):
@@ -84,11 +85,9 @@ def load_hbo():
     df, meta = pyreadstat.read_sav(HBO_SAV)
     save(df, "hbo_monitor_2025", HBO_SAV.name)
 
-    # codebook: variable name -> question label
     codebook = pd.DataFrame({"variable": meta.column_names, "label": meta.column_labels})
     save(codebook, "hbo_codebook", HBO_SAV.name)
 
-    # value labels in long form: variable, code, label
     rows = []
     for var, labels in meta.variable_value_labels.items():
         for code, label in labels.items():
@@ -113,41 +112,17 @@ def load_croho():
     save(pd.read_excel(CROHO_XLSX), "croho", CROHO_XLSX.name)
 
 
-def load_isco():
-    if not ISCO_XLSX.exists():
-        return skip("ISCO", ISCO_XLSX)
-    sheets = pd.read_excel(ISCO_XLSX, sheet_name=None)
-    for sheet, df in sheets.items():
-        name = slug(sheet).replace("isco_08_", "")
-        save(df, "isco_" + name, f"{ISCO_XLSX.name} [{sheet}]")
-
-
-def load_files(folder, prefix):
-    """Load every csv / json / jsonl / parquet file in one folder as its own table."""
-    for f in sorted(folder.iterdir()):
-        suffix = f.suffix.lower()
-        if suffix == ".csv":
-            df = pd.read_csv(f, dtype=str)
-        elif suffix == ".jsonl":
-            df = pd.read_json(f, lines=True)
-        elif suffix == ".json":
-            df = pd.read_json(f)
-        elif suffix == ".parquet":
-            df = pd.read_parquet(f)
-        else:
+def load_esco():
+    if not ESCO_DIR.exists():
+        return skip(f"ESCO {ESCO_VERSION}", ESCO_DIR)
+    prefix = f"esco_{slug(ESCO_VERSION)}"
+    for fname in ESCO_FILES:
+        f = ESCO_DIR / fname
+        if not f.exists():
+            skip(fname, f)
             continue
-        save(df, f"{prefix}_{slug(f.stem)}", f"{folder.name}/{f.name}")
-
-
-def load_folder(folder, prefix):
-    """Files directly in the folder -> <prefix>_<file>.
-    Each subfolder (e.g. a version like v1.1.0) -> <prefix>_<subfolder>_<file>."""
-    if not folder.exists():
-        return skip(prefix, folder)
-    load_files(folder, prefix)
-    for sub in sorted(folder.iterdir()):
-        if sub.is_dir():
-            load_files(sub, f"{prefix}_{slug(sub.name)}")
+        df = pd.read_csv(f, dtype=str)
+        save(df, f"{prefix}_{slug(f.stem)}", f"{ESCO_VERSION}/{f.name}")
 
 
 # ---------------------------------------------------------------------------
@@ -155,7 +130,9 @@ def load_folder(folder, prefix):
 # ---------------------------------------------------------------------------
 def build_duckdb():
     con = duckdb.connect(str(DB_PATH))
-    con.execute("CREATE SCHEMA IF NOT EXISTS bronze")
+    # Rebuild bronze schema cleanly so stale unused tables are dropped (silver/gold untouched)
+    con.execute("DROP SCHEMA IF EXISTS bronze CASCADE")
+    con.execute("CREATE SCHEMA bronze")
     for item in manifest:
         table = item["table"]
         path = BRONZE / f"{table}.parquet"
@@ -169,13 +146,11 @@ def build_duckdb():
 
 def main():
     BRONZE.mkdir(parents=True, exist_ok=True)
-    print("Loading sources into", BRONZE)
+    print("Loading core sources into", BRONZE)
     load_hbo()
     load_curricula()
     load_croho()
-    load_isco()
-    load_folder(ESCO_DIR, "esco")
-    load_folder(BENCHMARK_DIR, "bench")
+    load_esco()
 
     if not manifest:
         print("\nNothing loaded: check the paths at the top of this script.")
