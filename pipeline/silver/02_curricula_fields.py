@@ -1,14 +1,11 @@
 """
-Silver step 2: curricula_fields - one row per programme x text field.
+Step 2: one row per bachelor programme and non-empty curriculum field.
 
-Run (after pipeline/bronze/01_load_raw.py):
-    python pipeline/silver/02_curricula_fields.py
+Run: python pipeline/silver/02_curricula_fields.py   (after step 1)
 
-- Bachelor programmes only; text fields in FIELDS, each with a field_role; empty fields dropped.
-- Light normalisation only (Unicode NFC, invisible characters, whitespace).
-- dup_of: name of an earlier field of the same programme with exactly the same text.
+Text is normalised (Unicode, whitespace). dup_of marks a field that repeats an earlier field of the same role.
 
-Output: silver.curricula_fields, data/silver/curricula_fields.parquet
+Output: silver.curricula_fields
 """
 
 import re
@@ -31,9 +28,9 @@ DB_PATH = PROJECT / "data" / "warehouse.duckdb"
 KEEP_TYPES = ["B"]   # B = bachelor (AD and M are out of scope)
 
 # Text fields to keep, in reading order, with their role:
-#   taught       = what the programme teaches (main corpus)
-#   marketing    = programme introduction, mostly promotional (comparison only)
-#   outcome_jobs = jobs after graduation (kept apart, not "taught")
+#   taught       = what the programme teaches
+#   marketing    = programme description
+#   outcome_jobs = jobs after graduation (not used in the programme text)
 FIELDS = {
     "study_programme_description":     "marketing",
     "study_programme_content_general": "taught",
@@ -96,7 +93,7 @@ def to_long(df):
     """One row per programme x non-empty field."""
     rows = []
     for _, p in df.iterrows():
-        seen = {}   # normalised text -> first field that had it
+        seen = {}   # (field_role, normalised text) -> first field of that role that had it
         for order, (field, role) in enumerate(FIELDS.items(), start=1):
             text = normalise(p[field])
             if not text:
@@ -110,10 +107,10 @@ def to_long(df):
                 "field_order":  order,
                 "field_role":   role,
                 "n_chars":      len(text),
-                "dup_of":       seen.get(text),
+                "dup_of":       seen.get((role, text)),
                 "text":         text,
             })
-            seen.setdefault(text, short)
+            seen.setdefault((role, text), short)
     return pd.DataFrame(rows)
 
 
@@ -139,7 +136,7 @@ def main():
     print(f"\n{programmes['programme_id'].nunique()} programmes, {len(fields)} programme x field rows")
     print(fields.groupby(["field_order", "field", "field_role"]).size().rename("rows").to_string())
     dup = fields[fields["dup_of"].notna()]
-    print(f"\nFields identical to an earlier field of the same programme: {len(dup)}")
+    print(f"\nFields identical to an earlier field of the same programme and role: {len(dup)}")
     if len(dup):
         print(dup.groupby(["field", "dup_of"]).size().rename("rows").to_string())
 

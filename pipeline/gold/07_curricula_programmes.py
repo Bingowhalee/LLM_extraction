@@ -1,15 +1,9 @@
 """
-Gold step 7: one curriculum text per programme (its taught fields joined).
+Step 7: one text per programme: the description and the taught fields, joined. Future jobs are left out.
 
-Run (after pipeline/silver/03_curricula_translate.py):
-    python pipeline/gold/07_curricula_programmes.py
+Run: python pipeline/gold/07_curricula_programmes.py   (after step 3)
 
-Steps:
-1. Keep the taught fields (field_role = 'taught'); description and future_jobs are not used.
-2. Join them in the order of TAUGHT_ORDER, separated by a blank line, without field labels.
-3. Programmes without a taught field are left out.
-
-Output: gold.curricula_programmes_en, data/gold/curricula_programmes_en.parquet
+Output: gold.curricula_programmes_en
 """
 from pathlib import Path
 
@@ -18,19 +12,19 @@ import duckdb
 PROJECT = Path(__file__).resolve().parents[2]
 DB = PROJECT / "data" / "warehouse.duckdb"
 GOLD = PROJECT / "data" / "gold"
-TAUGHT_ORDER = ["content_general", "content_year1", "content_year2", "content_year3", "content_year4",
-                "content_stage", "acquired_skills"]
+FIELD_ORDER = ["description", "content_general", "content_year1", "content_year2", "content_year3",
+               "content_year4", "content_stage", "acquired_skills"]
 
 
 def main():
     with duckdb.connect(str(DB)) as con:
         f = con.execute("SELECT programme_id, hogeschool, name, field, text_en "
-                        "FROM silver.curricula_fields_en WHERE field_role = 'taught'").df()
+                        "FROM silver.curricula_fields_en WHERE field_role IN ('marketing', 'taught')").df()
         all_ids = set(con.execute("SELECT DISTINCT programme_id FROM silver.curricula_fields").df()["programme_id"])
 
-        unknown = set(f["field"]) - set(TAUGHT_ORDER)
-        assert not unknown, f"taught fields without a place in TAUGHT_ORDER: {unknown}"
-        f["order"] = f["field"].map(TAUGHT_ORDER.index)
+        unknown = set(f["field"]) - set(FIELD_ORDER)
+        assert not unknown, f"included fields without a place in FIELD_ORDER: {unknown}"
+        f["order"] = f["field"].map(FIELD_ORDER.index)
         f = f.sort_values(["programme_id", "order"])
         p = (f.groupby(["programme_id", "hogeschool", "name"], as_index=False, dropna=False)
               .agg(fields=("field", ",".join), text_en=("text_en", "\n\n".join)))
@@ -48,7 +42,7 @@ def main():
     missing = sorted(all_ids - set(p["programme_id"]))
     print(f"gold.curricula_programmes_en: {len(p)} programmes, median {int(p['n_words'].median())} words "
           f"(min {p['n_words'].min()}, max {p['n_words'].max()}), {int(p['has_acquired_skills'].sum())} with acquired_skills")
-    print(f"left out (no taught field): {len(missing)} {missing}")
+    print(f"left out (no included field): {len(missing)} {missing}")
 
 
 if __name__ == "__main__":

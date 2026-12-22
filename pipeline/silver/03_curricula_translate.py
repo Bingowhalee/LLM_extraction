@@ -1,18 +1,13 @@
 """
-Silver step 3: curricula_fields_en - translate each text field to English as a whole, so the
-model sees the full field. Model, prompt, language check and cache: translation.py.
+Step 3: translate the curriculum fields to English, one field per prompt.
 
-Run (after 02_curricula_fields.py):
-    python pipeline/silver/03_curricula_translate.py --dry-run   # count only
-    python pipeline/silver/03_curricula_translate.py --limit 20  # try-out
-    python pipeline/silver/03_curricula_translate.py             # all (resumable)
+Run: python pipeline/silver/03_curricula_translate.py   (after step 2; can be resumed)
+     --dry-run counts the fields, --limit N translates the first N
 
-- Website button text is removed first. MAX_NEW_TOKENS = 2048 for long fields.
-- If more than LOOP_SHARE of the output sentences are repeats, or the output is truncated, the
-  field is split into sentences (at . ! ?) and translated sentence by sentence instead
-  (fallback_sentences = True).
+A field is translated sentence by sentence instead if the output is cut off or more than half of its sentences are
+repeats. Model and language check: translation.py.
 
-Output: silver.curricula_fields_en, data/silver/curricula_fields_en.parquet, outputs/curricula_fields_en.csv
+Output: silver.curricula_fields_en
 """
 import argparse
 import re

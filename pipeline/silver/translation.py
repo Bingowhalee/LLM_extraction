@@ -1,18 +1,11 @@
 """
-Shared translation settings and functions for silver steps 3 (curricula fields) and 5 (HBO Monitor).
-Not a pipeline step itself.
+Translation model and cache used by steps 3 and 5.
 
-Model: Unbabel/TowerInstruct-7B-v0.2, local, MLX 4-bit, greedy decoding, prompt from the
-model card. Chosen over opus-mt-nl-en on a 200-sentence QA sample (outputs/qa/mt_compare.csv).
+Model: Unbabel/TowerInstruct-7B-v0.2, local (MLX, 4-bit), greedy decoding. Texts that are already English are
+copied. Output is not corrected by hand.
 
-Setup (Apple Silicon, once):
-    pip install mlx-lm lingua-language-detector
+Setup, once (Apple Silicon):
     mlx_lm.convert --hf-path Unbabel/TowerInstruct-7B-v0.2 -q --mlx-path models/tower-7b-v0.2-4bit
-
-- Texts already in English (lingua, EN_CONFIDENCE, no Dutch part) are copied, not translated.
-- Input normalisation (quotes, dashes) in mt_input; the original text is unchanged.
-- Cache: data/silver/translation_cache.parquet, keyed by (model, revision, mt_input).
-- Output is used as it is, no manual corrections; truncated = output reached MAX_NEW_TOKENS.
 """
 import hashlib
 import re
@@ -127,8 +120,6 @@ def load_cache():
     if not CACHE_PATH.exists():
         return pd.DataFrame(columns=CACHE_COLS)
     cache = pd.read_parquet(CACHE_PATH)
-    if "mt_input" not in cache.columns:          # oldest cache: the model input was text_nl
-        cache = cache.rename(columns={"text_nl": "mt_input"})
     return cache[CACHE_COLS].drop_duplicates(["mt_model", "mt_revision", "mt_input"], keep="last")
 
 

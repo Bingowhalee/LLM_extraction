@@ -1,17 +1,13 @@
 """
-Gold step 8: draw the gold-standard texts (rows of the annotation matrix).
+Step 8: draw the texts of the gold standard: 64 graduates and 36 programmes.
 
-Run (after 06_link_programmes_hbo.py and 07_curricula_programmes.py):
-    python pipeline/gold/08_gold_sample.py
+Run: python pipeline/gold/08_gold_sample.py   (after steps 6 and 7)
 
-Steps:
-1. Frames: graduates with a main-tasks answer (hwkz) and programmes with a taught text.
-2. Graduates: 64 texts, proportional stratified random sample by domain, at most 2 graduates per programme.
-3. Programmes: 36, proportional stratified random sample by domain.
-4. Allocation proportional to stratum size (largest remainder); fixed seed (809).
+1. Population: graduates in paid work who described their tasks and are linked to a programme; programmes with a
+   text and a domain.
+2. Random sample stratified by domain, proportional to stratum size; at most 2 graduates per programme.
 
-Output (confidential, stays in data/): data/gold/gold_texts.parquet (sampled texts), data/gold/gold_programmes.csv
-(programmes with a gold text), data/gold/gold_strata.csv (population size N and sample size n per stratum).
+Output (data/gold/): gold_texts.parquet, gold_programmes.csv, gold_strata.csv
 """
 from pathlib import Path
 

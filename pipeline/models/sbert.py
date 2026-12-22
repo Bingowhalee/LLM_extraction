@@ -1,7 +1,6 @@
 """
-SBERT (all-mpnet-base-v2): texts split into chunks; a group's score is its highest cosine similarity over the
-chunks (max-pooling); one embedding per group text (name + description). Gives the prediction (top k) and the
-RAG candidates (top RAG_K, group names only).
+SBERT: the k groups most similar to the text, and the RAG candidates. Texts are split into chunks; a group's score is
+its highest cosine similarity over the chunks.
 """
 import re
 import time

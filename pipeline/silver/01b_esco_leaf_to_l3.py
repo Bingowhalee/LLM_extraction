@@ -1,17 +1,14 @@
 """
-Silver step 1b: map each ESCO v1.2.1 skill to one skill group (Level 3, or Level 2 for transversal).
+Step 1b: map every ESCO v1.2.1 skill to one skill group.
 
-Run (after pipeline/bronze/01_load_raw.py):
-    python pipeline/silver/01b_esco_leaf_to_l3.py
+Run: python pipeline/silver/01b_esco_leaf_to_l3.py   (after step 1)
 
-- Target groups: Level 3 groups (skills, knowledge) + Level 2 transversal groups; language branch left out.
-- Language skills (languageSkillsCollection_en) and duplicate conceptUri rows are dropped.
-- Each skill gets its direct SkillGroup parent only (skill -> skill edges are not followed).
-- Skills whose parent is a Level 2 group with Level 3 children get a fixed fallback:
-  the only child, else the child with the same name, else the ISCED-F 'not further defined' child.
+1. Groups: Level 3 (skills, knowledge) and Level 2 (transversal). Language skills are left out.
+2. A skill belongs to its direct parent group. If the parent is a Level 2 group with Level 3 children, it goes to
+   the only child, else the child with the same name, else the ISCED-F "not further defined" child.
 
-Output: silver.esco_leaves (one row per skill, with its group), silver.esco_l3_active
-        (parquet in data/silver/, CSV in outputs/), docs/esco_l3_active_v1_2_1.xlsx
+Output: silver.esco_leaves (one row per skill), silver.esco_l3_active (the 420 groups with at least one skill),
+docs/esco_l3_active_v1_2_1.xlsx
 """
 
 from collections import defaultdict
@@ -236,7 +233,6 @@ def main():
 
     with duckdb.connect(str(DB_PATH)) as con:
         save_silver(con, leaves_df, "esco_leaves")
-        con.execute("DROP TABLE IF EXISTS silver.esco_leaf_to_l3")   # older output, now part of esco_leaves
         save_silver(con, active_df, "esco_l3_active")
 
     DOCS.mkdir(parents=True, exist_ok=True)

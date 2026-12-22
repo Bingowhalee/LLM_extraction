@@ -1,15 +1,12 @@
 """
-Bronze step 1: load the raw sources as-is into Parquet and DuckDB (schema "bronze").
+Step 1: load the raw sources unchanged into Parquet and DuckDB.
 
-Run:   python pipeline/bronze/01_load_raw.py
-Needs: pip install pandas pyarrow pyreadstat openpyxl duckdb
+Run: python pipeline/bronze/01_load_raw.py
 
-- No cleaning, filtering or joining; adds _source_file and _loaded_at.
-- Mixed-type text columns are stored as strings.
-- Tables: HBO Monitor, curricula, CROHO, and the ESCO v1.2.1 skill-pillar files.
+Sources: HBO Monitor 2025 (SPSS), curricula (JSON), CROHO register, ESCO v1.2.1. Only _source_file and _loaded_at
+are added.
 
-Output: data/bronze/<table>.parquet, data/warehouse.duckdb (bronze + _manifest)
-Keep data/ out of git: it contains personal survey data.
+Output: schema bronze in data/warehouse.duckdb, data/bronze/<table>.parquet
 """
 
 import json
@@ -25,7 +22,7 @@ import pyreadstat
 # ---------------------------------------------------------------------------
 PROJECT = Path(__file__).resolve().parents[2]
 RAW = PROJECT / "data" / "raw"
-NICKEL_REPO = PROJECT.parent / "STEM_Curriculum_Diversification"   # Laurence's repo, next to the project
+NICKEL_REPO = PROJECT.parent / "STEM_Curriculum_Diversification"   # repository of L. Nickel, next to this project
 
 HBO_SAV = RAW / "hbomonitor" / "Sis2025hbo tot desan.sav"
 CURRICULA_DIR = NICKEL_REPO / "JSON_files"

@@ -1,34 +1,31 @@
 """
-Gold step 10: draw the skill groups to annotate and write the annotation workbooks (blind to the methods).
+Step 10: draw the skill groups to annotate and write the annotation workbooks.
 
-Run (after 09_predict_gold.py):
-    python pipeline/gold/10_annotation_sheets.py
+Run: python pipeline/gold/10_annotation_sheets.py   (after step 9)
+     --course-only    only the programme groups and workbook
+     --second-only    only the second annotator's workbooks
+     --add-hierarchy  only the ESCO columns of the "groups" sheets
 
-Steps (per text type, one matrix each):
-1. Strata from the predictions on that text type (Marconi et al. 2025, Sec. 4.2): S1 = union of each
-   configuration's TOP_N most often predicted groups; S2a = other groups predicted by one configuration;
-   S2b = by two or more; S3 = by none.
-2. S1 complete; PER_STRATUM groups drawn at random from S2a, S2b and S3 (10 each). Weight = N / n (S1: 1).
-3. Workbook: rows = gold texts, columns = the drawn groups, both in a random order (the same group order for
-   every text). No predictions, strata or weights are shown.
-   Programmes: one sheet per programme, groups on the left, all curriculum fields with their names on the right
-   (taught fields in black, description and future_jobs in grey). Graduates: one sheet, a row per text.
-   Cells accept 1 only; a done mark (x) per text; a note column. Sheet "groups": name, Level 1, ESCO
-   description, example skills.
-4. Second annotator: a random subset of SECOND texts in a separate workbook with the same layout.
-Seed 809. Stops if workbooks exist (annotation may have started).
+1. Strata per text type (Marconi et al. 2025, Sec. 4.2): S1 = the TOP_N most predicted groups of each configuration;
+   of the other groups, S2a = predicted by one configuration, S2b = by several, S3 = by none.
+2. All of S1 and 10 random groups from each other stratum; weight = N / n.
+3. One workbook per text type with every text and every drawn group, in random order. Predictions, strata and
+   weights are not shown.
+4. A second workbook with a random subset (SECOND) for the second annotator.
+5. Sheet "groups": description, example skills, ESCO code, parent and parallel groups.
 
-Output (confidential, stays in data/): data/gold/gold_groups.csv (text_type, l3_uri, l3_category, level_1,
-stratum, N, n, weight); data/gold/annotation/annotation_<type>.xlsx and annotation_<type>_second.xlsx
-(type: course, hwkz)
+Existing annotations are never overwritten.
+
+Output (data/gold/): gold_groups.csv, annotation/annotation_<type>.xlsx, annotation/annotation_<type>_second.xlsx
 """
+import argparse
 import sys
 from pathlib import Path
 
 import duckdb
 import numpy as np
 import pandas as pd
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -42,15 +39,15 @@ ANN = GOLD / "annotation"
 TOP_N = 5                 # most frequently predicted groups per configuration (S1)
 PER_STRATUM = {"S2a": 10, "S2b": 10, "S3": 10}   # groups drawn per stratum
 CONFIGS = ["tfidf", "embedding", "zeroshot_qwen3", "rag_qwen3", "zeroshot_gemini", "rag_gemini"]
-SECOND = {"course": 5, "hwkz": 20}   # texts annotated independently by a supervisor (agreement)
+SECOND = {"course": 10, "hwkz": 25}  # texts annotated independently by a supervisor (agreement)
+SECOND_FIRST = {"course": 5, "hwkz": 25}
 WRAP = Alignment(wrap_text=True, vertical="top")
 BOLD = Font(bold=True)
 HEAD = PatternFill("solid", fgColor="DDEBF7")
 GREY = Font(color="808080", italic=True)
 FIELD_ORDER = ["description", "content_general", "content_year1", "content_year2", "content_year3",
                "content_year4", "content_stage", "acquired_skills", "future_jobs"]
-CONTEXT = {"description": "context only: programme description, not read by the methods",
-           "future_jobs": "context only: future jobs, not read by the methods"}
+CONTEXT = {"future_jobs": "context only: future jobs, not read by the methods"}
 
 
 def load_predictions(pred_dir, configs, texts):
@@ -149,11 +146,11 @@ def course_book(texts, g, fields):
     wb = Workbook()
     index = wb.active
     index.title = "index"
-    index.append(["sheet", "text_id", "taught words", "done"])
+    index.append(["sheet", "text_id", "words", "done"])
     for i, t in enumerate(texts.itertuples(), start=1):
         name = f"P{i:02d}"
         ws = wb.create_sheet(name)
-        ws.append(["code", "skill group", "1 = yes", "note", "", f"{t.text_id}  ({t.n_words} taught words)"])
+        ws.append(["code", "skill group", "1 = yes", "note", "", f"{t.text_id}  ({t.n_words} words)"])
         for r in g.itertuples():
             ws.append([r.code, r.l3_category, None, None])
         done_row = len(g) + 3
@@ -162,7 +159,7 @@ def course_book(texts, g, fields):
         k = 2
         for fr in fields[fields["programme_id"] == t.programme_id].itertuples():
             context = fr.field in CONTEXT
-            head = ws.cell(row=k, column=6, value=f"[{fr.field}]" + (f"  ({CONTEXT[fr.field]})" if context else "  (taught)"))
+            head = ws.cell(row=k, column=6, value=f"[{fr.field}]" + (f"  ({CONTEXT[fr.field]})" if context else "  (included)"))
             head.font = Font(bold=True, color="808080" if context else "000000")
             k += 1
             for piece in text_rows(fr.text_en):
@@ -235,33 +232,167 @@ def group_sample(texts, groups, preds):
     return sample
 
 
-def write_workbooks(con, sample, texts):
+def write_workbooks(con, sample, texts, text_types=("course", "hwkz")):
     ANN.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(SEED)              # group and text order
-    rng_second = np.random.default_rng(SEED + 1)   # subset for the second annotator
-    for text_type in ["course", "hwkz"]:
+    for text_type in text_types:
         g = group_table(con, sample[sample["text_type"] == text_type], rng)
         t = texts[texts["text_type"] == text_type].sort_values("text_id")
         t = t.iloc[rng.permutation(len(t))]
-        sub = t.iloc[np.sort(rng_second.choice(len(t), size=SECOND[text_type], replace=False))]
-        for out, part in [(ANN / f"annotation_{text_type}.xlsx", t),
-                          (ANN / f"annotation_{text_type}_second.xlsx", sub)]:
-            fields = course_fields(con, set(part["programme_id"])) if text_type == "course" else None
-            book = course_book(part, g, fields) if text_type == "course" else hwkz_book(part, g)
-            book.save(out)
-            print(f"{out.name}: {len(part)} texts x {len(g)} groups = {len(part) * len(g):,} cells")
+        fields = course_fields(con, set(t["programme_id"])) if text_type == "course" else None
+        book = course_book(t, g, fields) if text_type == "course" else hwkz_book(t, g)
+        out = ANN / f"annotation_{text_type}.xlsx"
+        book.save(out)
+        print(f"{out.name}: {len(t)} texts x {len(g)} groups = {len(t) * len(g):,} cells")
+
+
+def main_groups(path):
+    """Group table (codes, order, texts) of a main workbook, so the second workbook shows the same groups."""
+    wb = load_workbook(path, read_only=True)
+    rows = [r[:6] for r in wb["groups"].iter_rows(min_row=2, values_only=True) if r[0]]
+    wb.close()
+    return pd.DataFrame(rows, columns=["code", "l3_category", "level_1", "description", "examples", "l3_uri"])
+
+
+def has_labels(path):
+    """True if a workbook holds any entry (1, x or note) in its annotation cells."""
+    wb = load_workbook(path, read_only=True)
+    try:
+        for ws in wb.worksheets:
+            if ws.title in ("index", "groups"):
+                continue
+            for r in ws.iter_rows(min_row=2, values_only=True):
+                cells = r[2:] if ws.title == "annotate" else r[2:4]   # graduates: groups, done, note; programmes: C-D
+                if any(v not in (None, "") for v in cells):
+                    return True
+    finally:
+        wb.close()
+    return False
+
+
+def write_second(con, texts, text_types=("course", "hwkz")):
+    """Second annotator's workbooks: SECOND random texts per type, groups as in the main workbooks."""
+    rng = np.random.default_rng(SEED + 1)
+    rng_more = np.random.default_rng(SEED + 2)
+    for text_type in text_types:                 # course before hwkz, as in the draw order
+        g = main_groups(ANN / f"annotation_{text_type}.xlsx")
+        t = texts[texts["text_type"] == text_type].sort_values("text_id")
+        sub = t.iloc[np.sort(rng.choice(len(t), size=SECOND_FIRST[text_type], replace=False))]
+        sub = sub.iloc[rng.permutation(len(sub))]
+        rest = t[~t["text_id"].isin(sub["text_id"])]
+        more = rest.iloc[np.sort(rng_more.choice(len(rest), size=SECOND[text_type] - len(sub), replace=False))]
+        sub = pd.concat([sub, more.iloc[rng_more.permutation(len(more))]])
+        fields = course_fields(con, set(sub["programme_id"])) if text_type == "course" else None
+        book = course_book(sub, g, fields) if text_type == "course" else hwkz_book(sub, g)
+        out = ANN / f"annotation_{text_type}_second.xlsx"
+        book.save(out)
+        print(f"{out.name}: {len(sub)} texts x {len(g)} groups = {len(sub) * len(g):,} cells")
+
+
+HIER_COLS = ["ESCO code", "parent (one level up)", "parallel groups (code, or not sampled)"]
+
+
+def hierarchy(con):
+    """ESCO code, parent and parent term of every active group (Level 3, or Level 2 for transversal)."""
+    h = con.execute("""SELECT "Level 1 code" c1, "Level 1 preferred term" t1, "Level 2 URI" u2, "Level 2 code" c2,
+                              "Level 2 preferred term" t2, "Level 3 URI" u3, "Level 3 code" c3
+                       FROM bronze.esco_v1_2_1_skillshierarchy_en""").df()
+    l3 = h[h["u3"].notna()].drop_duplicates("u3")
+    l3 = pd.DataFrame({"l3_uri": l3["u3"], "esco_code": l3["c3"], "parent": l3["c2"] + " " + l3["t2"]})
+    l2 = h[h["u3"].isna() & h["u2"].notna()].drop_duplicates("u2")
+    l2 = pd.DataFrame({"l3_uri": l2["u2"], "esco_code": l2["c2"], "parent": l2["c1"] + " " + l2["t1"]})
+    active = con.execute("SELECT l3_uri, l3_category FROM silver.esco_l3_active").df()
+    out = active.merge(pd.concat([l3, l2]).drop_duplicates("l3_uri"), on="l3_uri", how="left")
+    l2_terms = h[h["c2"].notna()].drop_duplicates("c2")
+    return out, l2_terms[["c1", "c2", "t2"]]
+
+
+def add_hierarchy(con, text_type):
+    """Write the ESCO code, parent and parallel groups into the groups sheet of every workbook of a text type."""
+    paths = sorted(ANN.glob(f"annotation_{text_type}*.xlsx"))
+    codes = {}
+    for p in paths:
+        g = main_groups(p)
+        codes.update(dict(zip(g["l3_uri"], g["code"])))
+    h, l2_terms = hierarchy(con)
+    by_parent = h.groupby("parent")
+    for p in paths:
+        wb = load_workbook(p)
+        ws = wb["groups"]
+        for j, name in enumerate(HIER_COLS, start=7):
+            c = ws.cell(row=1, column=j, value=name)
+            c.font, c.fill = BOLD, HEAD
+        for row in range(2, ws.max_row + 1):
+            uri = ws.cell(row=row, column=6).value
+            if not uri:
+                continue
+            r = h[h["l3_uri"] == uri].iloc[0]
+            sib = by_parent.get_group(r["parent"]) if pd.notna(r["parent"]) else h.iloc[0:0]
+            sib = sib[sib["l3_uri"] != uri].sort_values("esco_code")
+            text = "; ".join(f"{s.esco_code} {s.l3_category} ({codes.get(s.l3_uri, 'not sampled')})"
+                             for s in sib.itertuples())
+            code = str(r["esco_code"])
+            if code.endswith(".0.0"):            # general group of a Level 1: the other Level 2 groups are parallel
+                c1 = code.split(".")[0]
+                other = l2_terms[(l2_terms["c1"] == c1) & (l2_terms["c2"] != f"{c1}.0")].sort_values("c2")
+                text = "; ".join([t for t in [text] if t] +
+                                 [f"{o.c2} {o.t2} (Level 2)" for o in other.itertuples()])
+            for j, v in enumerate([r["esco_code"], r["parent"], text], start=7):
+                ws.cell(row=row, column=j, value=v).alignment = WRAP
+        for col, width in zip("GHI", [10, 30, 70]):
+            ws.column_dimensions[col].width = width
+        wb.save(p)
+        print(f"{p.name}: hierarchy columns added")
 
 
 def main():
-    if ANN.exists() and any(ANN.glob("*.xlsx")):
+    ap = argparse.ArgumentParser(description="Draw gold skill groups and write annotation workbooks.")
+    ap.add_argument("--course-only", action="store_true",
+                    help="redraw course groups and workbooks only; keep hwkz groups and workbooks untouched")
+    ap.add_argument("--second-only", action="store_true",
+                    help="rewrite only the second annotator's workbooks (groups of the main workbooks)")
+    ap.add_argument("--add-hierarchy", action="store_true",
+                    help="add ESCO code, parent and parallel groups to the groups sheets (labels untouched)")
+    args = ap.parse_args()
+    if args.add_hierarchy:
+        with duckdb.connect(str(DB), read_only=True) as con:
+            for tt in ("course", "hwkz"):
+                add_hierarchy(con, tt)
+        return
+    if args.second_only:
+        seconds = [ANN / f"annotation_{tt}_second.xlsx" for tt in ("course", "hwkz")]
+        if any(p.exists() and has_labels(p) for p in seconds):
+            raise SystemExit("A second workbook already holds labels: not overwritten.")
+        texts = pd.read_parquet(GOLD / "gold_texts_text.parquet")
+        with duckdb.connect(str(DB), read_only=True) as con:
+            write_second(con, texts)
+            for tt in ("course", "hwkz"):
+                add_hierarchy(con, tt)
+        return
+    if args.course_only:
+        if ANN.exists() and any(ANN.glob("annotation_course*.xlsx")):
+            raise SystemExit("Course workbooks exist: archive or move annotation_course*.xlsx first.")
+    elif ANN.exists() and any(ANN.glob("*.xlsx")):
         raise SystemExit("The annotation workbooks exist (annotation may have started): not redrawn or overwritten.")
+
     texts = pd.read_parquet(GOLD / "gold_texts_text.parquet")
+    text_types = ("course",) if args.course_only else ("course", "hwkz")
+    active_texts = texts[texts["text_type"].isin(text_types)].copy()
     with duckdb.connect(str(DB), read_only=True) as con:
         groups = con.execute("SELECT l3_uri, l3_category, level_1 FROM silver.esco_l3_active").df()
-        preds = load_predictions(GOLD, CONFIGS, texts)
-        sample = group_sample(texts, groups, preds)
-        sample.to_csv(GOLD / "gold_groups.csv", index=False)
-        write_workbooks(con, sample, texts)
+        preds = load_predictions(GOLD, CONFIGS, active_texts)
+        sample = group_sample(active_texts, groups, preds)
+        groups_csv = GOLD / "gold_groups.csv"
+        if args.course_only and groups_csv.exists():
+            kept = pd.read_csv(groups_csv)
+            kept = kept[kept["text_type"] != "course"]
+            pd.concat([sample, kept], ignore_index=True).to_csv(groups_csv, index=False)
+        else:
+            sample.to_csv(groups_csv, index=False)
+        write_workbooks(con, sample, active_texts, text_types=text_types)
+        write_second(con, active_texts, text_types=text_types)
+        for tt in text_types:
+            add_hierarchy(con, tt)
 
 
 if __name__ == "__main__":

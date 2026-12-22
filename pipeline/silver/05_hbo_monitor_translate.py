@@ -1,16 +1,12 @@
 """
-Silver step 5: hbo_monitor_en - translate the open-text columns of silver.hbo_monitor.
+Step 5: translate the open answers of the HBO Monitor (TEXT_COLUMNS) to English, one answer per prompt.
 
-Same model, prompt, language check and cache as step 3 (translation.py). Each answer is one unit (no splitting).
+Run: python pipeline/silver/05_hbo_monitor_translate.py   (after step 4; can be resumed)
+     --dry-run counts the answers
 
-Run (after 04_hbo_monitor_filter.py):
-    python pipeline/silver/05_hbo_monitor_translate.py --dry-run
-    python pipeline/silver/05_hbo_monitor_translate.py              # resumable
+Model and language check: translation.py.
 
-- Translated: TEXT_COLUMNS (hwkz first). Not translated: hnmbdr (company names), brinnr (code).
-
-Output: silver.hbo_monitor_en (all columns + <col>_en, mt_model, mt_revision),
-        data/silver/hbo_monitor_en.parquet, outputs/hbo_monitor_en.csv
+Output: silver.hbo_monitor_en (all columns, plus <column>_en)
 """
 import argparse
 import time

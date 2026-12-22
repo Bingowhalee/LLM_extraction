@@ -1,13 +1,11 @@
 """
-Silver step 4: hbo_monitor - valid STEM bachelor respondents, selected columns.
+Step 4: select the STEM bachelor graduates of the HBO Monitor (n_sector = 3, n_bama = 1, respons in 1, 2, 10).
 
-Run: python pipeline/silver/04_hbo_monitor_filter.py
+Run: python pipeline/silver/04_hbo_monitor_filter.py   (after step 1)
 
-- Filter: n_sector = 3, n_bama = 1, respons IN (1, 2, 10).
-- Columns: those highlighted in docs/hbo2025_codebook_en.xlsx, minus columns empty after the filter.
+Columns: those marked yellow in docs/hbo2025_codebook_en.xlsx, without empty ones.
 
-Output: silver.hbo_monitor, data/silver/hbo_monitor.parquet, outputs/hbo_monitor.csv,
-        docs/hbo_monitor_codebook.xlsx
+Output: silver.hbo_monitor, docs/hbo_monitor_codebook.xlsx
 """
 from pathlib import Path
 

@@ -1,17 +1,12 @@
 """
-Gold step 6: link the curricula to CROHO codes and to the HBO Monitor
-(following Laurence Nickel's notebook Clustering_Study_Programmes.ipynb, cells 102, 111-115).
+Step 6: link graduates to programmes, following L. Nickel's notebook Clustering_Study_Programmes.ipynb.
 
-Run (after 02_curricula_fields.py and 05_hbo_monitor_translate.py):
-    python pipeline/gold/06_link_programmes_hbo.py
+Run: python pipeline/gold/06_link_programmes_hbo.py   (after steps 2 and 5)
 
-Steps:
-1. Programme -> CROHO code: match on programme name ("b " + name), school name (SCHOOL_NAMES_CROHO) and
-   study mode; the last matching row's code is used. A programme without a match stops the script.
-2. HBO Monitor -> programme: school from 'vschoo' (SCHOOL_NAMES_HBO), study mode from 'vtdt'
-   (1 = voltijd, 2 = deeltijd, 3 = duaal), then a left merge on (crohosteek, hogeschool, study_mode).
+1. Programme to CROHO code: by programme name, school and study mode. Stops if a programme has no match.
+2. Graduate to programme: by CROHO code, school and study mode. Graduates without a match are kept, unlinked.
 
-Output: silver.programme_croho, gold.hbo_monitor_linked (parquet in data/, CSV in outputs/)
+Output: silver.programme_croho, gold.hbo_monitor_linked
 """
 import importlib.util
 from pathlib import Path
@@ -27,7 +22,7 @@ def _load(path):
     spec.loader.exec_module(mod)
     return mod
 
-# same programme_id as the sentence tables
+# the same programme_id as in step 2
 load_programmes = _load(Path(__file__).resolve().parents[1] / "silver" / "02_curricula_fields.py").load_programmes
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -36,7 +31,7 @@ SILVER = PROJECT / "data" / "silver"
 GOLD = PROJECT / "data" / "gold"
 OUTPUTS = PROJECT / "outputs"
 
-# Laurence, cell 102: names under which each hogeschool appears in CROHO
+# Nickel, cell 102: names under which each hogeschool appears in CROHO
 SCHOOL_NAMES_CROHO = {
     "Avans Hogeschool": ["Avans Hogeschool Breda-Tilburg", "Avans Hogeschool"],
     "Breda University of Applied Sciences": ["Nationale Hogeschool voor Toerisme en Verkeer", "NHTV internationale hogeschool Breda", "Breda University of Applied Sciences"],
@@ -59,7 +54,7 @@ SCHOOL_NAMES_CROHO = {
     "Zuyd Hogeschool": ["Hogeschool Limburg", "Hogeschool Zuyd", "Zuyd Hogeschool"],
 }
 
-# Laurence, cell 111: HBO Monitor school label (vschoo) -> name in the curricula data
+# Nickel, cell 111: HBO Monitor school label (vschoo) -> name in the curricula data
 SCHOOL_NAMES_HBO = {
     "Avans Hogeschool": "Avans Hogeschool",
     "Breda University of Applied Sciences": "Breda University of Applied Sciences",

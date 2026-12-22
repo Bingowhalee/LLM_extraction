@@ -1,7 +1,5 @@
 """
-Texts for the methods: the text of each gold text, the 420 ESCO group texts (name + description, the same for
-all four methods), the version without field labels for the vector methods, and the ordered group list for
-zero-shot.
+Texts of the graduates, programmes and 420 ESCO groups (name + description), and the ESCO level of each group.
 """
 import re
 
@@ -9,7 +7,7 @@ import pandas as pd
 
 
 def with_text(con, texts):
-    """Add the text of each text_id: graduate answer with field labels, or the taught text of the programme."""
+    """Add the text of each text_id: graduate answer with field labels, or the programme text (description + taught)."""
     hw_text = con.execute("""
         SELECT 'hwkz.' || CAST(CAST(casenum AS BIGINT) AS VARCHAR) AS text_id,
                concat_ws(chr(10),
@@ -44,3 +42,26 @@ def zero_shot_groups(con):
     order = con.execute("SELECT l3_uri, l3_category, level_1 FROM silver.esco_l3_active "
                         "ORDER BY level_1, l3_category").df()
     return order.merge(group_texts(con), on="l3_uri", how="left", validate="1:1")
+
+
+RESIDUAL = "not further defined|not elsewhere classified|inter-disciplinary"
+
+
+def group_levels(con):
+    """ESCO code and Level 2 group of the 420 groups (a transversal group is itself Level 2), with two flags:
+    dot0 = the code ends in ".0" (same name as its parent group); specialist = not transversal, not generic
+    (ISCED 00) and not an ISCED residual group."""
+    h = con.execute("""SELECT "Level 2 URI" u2, "Level 2 code" c2, "Level 2 preferred term" t2,
+                              "Level 3 URI" u3, "Level 3 code" c3
+                       FROM bronze.esco_v1_2_1_skillshierarchy_en WHERE "Level 2 URI" IS NOT NULL""").df()
+    l3 = h[h["u3"].notna()].drop_duplicates("u3").assign(uri=lambda d: d["u3"], code=lambda d: d["c3"])
+    l2 = h[h["u3"].isna()].drop_duplicates("u2").assign(uri=lambda d: d["u2"], code=lambda d: d["c2"])
+    codes = pd.concat([l3, l2]).drop_duplicates("uri")
+    codes["level_2"] = codes["c2"] + " " + codes["t2"]
+    g = con.execute("SELECT l3_uri, l3_category FROM silver.esco_l3_active").df()
+    g = g.merge(codes[["uri", "code", "level_2"]], left_on="l3_uri", right_on="uri", how="left",
+                validate="1:1").drop(columns="uri")
+    assert g["code"].notna().all(), "groups without an ESCO code"
+    g["dot0"] = g["code"].str.endswith(".0")
+    g["specialist"] = ~g["code"].str.startswith(("T", "00")) & ~g["l3_category"].str.contains(RESIDUAL, case=False)
+    return g
